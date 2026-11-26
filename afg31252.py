@@ -79,10 +79,8 @@ def check_errors(device):
         raise AdapterError(f"AFG31252 error queue returned {response}.")
 
 
-def is_memory(shape, channel):
-    return shape.strip().upper() in (
-        {"EMEM", "EMEMORY", "EMEM1", "EMEMORY1"} if channel == 1 else {"EMEM2", "EMEMORY2"}
-    )
+def names_bank(shape, channel):
+    return shape in {f"EMEM{channel}", f"EMEMORY{channel}"}
 
 
 def transfer(device, record, channel, enable):
@@ -95,8 +93,15 @@ def transfer(device, record, channel, enable):
     for property_name in ("FREQ", "VOLT"):
         if device.query(f"{src}:{property_name}:CONC?").strip() != "0":
             raise AdapterError(f"Turn off {property_name} channel coupling before sending.")
-    if is_memory(device.query(f"SOUR{3 - channel}:FUNC?"), channel):
+    other = 3 - channel
+    other_shape = device.query(f"SOUR{other}:FUNC?").strip().upper()
+    if names_bank(other_shape, channel):
         raise AdapterError(f"The other channel uses {memory}. Select a different source there first.")
+    # Firmware 1.6.5 reports EMEM for either bank. A live output may share
+    # the memory about to be overwritten, even when the channel numbers differ.
+    if other_shape in {"EMEM", "EMEMORY"} and device.query(f"OUTP{other}?").strip() != "0":
+        raise AdapterError(f"CH{other} is on and reports an unspecified edit memory. "
+                           f"Turn CH{other} off before replacing {memory}.")
     impedance = float(device.query(f"{out}:IMP?"))
     codes, amplitude, offset = record.encode(impedance)
     check_errors(device)
@@ -106,6 +111,8 @@ def transfer(device, record, channel, enable):
         if device.query(f"{out}?").strip() != "0":
             raise AdapterError("Could not verify that the destination output is off.")
         device.write_binary_values(f"TRAC:DATA {memory},", codes, datatype="H", is_big_endian=True)
+        if device.query("*OPC?").strip() != "1":
+            raise AdapterError(f"The AFG did not complete the upload to {memory}.")
         check_errors(device)
         readback = device.query_binary_values(f"TRAC:DATA? {memory}", datatype="H",
                                               is_big_endian=True, expect_termination=False)
@@ -119,7 +126,8 @@ def transfer(device, record, channel, enable):
         device.write(f"{src}:VOLT {amplitude:.15g}")
         device.write(f"{src}:VOLT:OFFS {offset:.15g}")
         check_errors(device)
-        if not is_memory(device.query(f"{src}:FUNC?"), channel):
+        selected = device.query(f"{src}:FUNC?").strip().upper()
+        if selected not in {"EMEM", "EMEMORY"} and not names_bank(selected, channel):
             raise AdapterError(f"The destination channel did not select {memory}.")
         for setting, expected, tolerance in (
             ("FREQ", record.frequency, 5e-7), ("VOLT", amplitude, 0.00005),
@@ -153,10 +161,11 @@ def transfer(device, record, channel, enable):
 def send_waveform(request):
     resource = request.get("resource", "")
     if not isinstance(resource, str) or not re.fullmatch(
-        r"USB\d*::(?:0x[0-9a-f]+|\d+)::(?:0x[0-9a-f]+|\d+)::[^:\s]+(?:::\d+)?::INSTR",
+        r"(?:USB\d*::(?:0x[0-9a-f]+|\d+)::(?:0x[0-9a-f]+|\d+)::[^:\s]+(?:::\d+)?"
+        r"|TCPIP\d*::[\w.-]+(?:::inst\d+)?)::INSTR",
         resource, re.IGNORECASE,
     ):
-        raise AdapterError("Select the AFG31252 USB INSTR resource.")
+        raise AdapterError("Select the AFG31252 USB or VXI-11 LAN INSTR resource.")
     options = request.get("options", {})
     if not isinstance(options, dict) or options.keys() - {"channel", "enable_output"}:
         raise AdapterError("Expected channel and enable_output adapter options.")
@@ -168,6 +177,10 @@ def send_waveform(request):
         with closing(pyvisa.ResourceManager()) as manager, manager.open_resource(resource) as device:
             device.timeout = 30000
             device.write_termination = "\n"
+            if resource.upper().startswith("TCPIP"):
+                # Firmware 1.6.5 can respond to an immediate VXI-11 read with
+                # VI_ERROR_INV_PROT while an edit-memory update is in progress.
+                device.query_delay = 0.1
             for name, value in request.get("pyvisa_options", {}).items():
                 if name not in {"read_termination", "write_termination", "query_delay", "send_end"}:
                     raise AdapterError(f"Unknown VISA session option {name}.")

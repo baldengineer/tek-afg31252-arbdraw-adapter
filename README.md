@@ -10,18 +10,21 @@ Restart an existing bridge after installation so it discovers the entry point.
 .\.venv\Scripts\python.exe -m python_bridge --serve-app .
 ```
 
-1. Connect the AFG's USB device port to the computer. On the AFG, select
+1. Connect the AFG over Ethernet or its USB device port. On the AFG, select
    Basic mode and Continuous on the destination channel. Set that channel's
    load to match the actual termination. The adapter reads the load from the AFG.
 2. In ArbDraw select the source channel and the **Tektronix AFG31252 (Basic mode)**
    profile. The profile defaults to 1,000 points. The shared project clock
    determines the record duration.
-3. In **File → Send to AWG**, connect, select the USB resource, click **Identify**,
+3. In **File → Send to AWG**, connect, enter the AFG's LAN address
+   (or `TCPIP0::<hostname>::inst0::INSTR`) or select the USB resource, click **Identify**,
    and choose hardware channel 1 or 2. Send replaces the corresponding volatile
    edit memory. Select **Enable output** only when you want the output active.
 4. The result gives the verified memory, point count, repetition frequency and
-   output state. In a two-channel setup, send each channel separately. A scope
-   on the generator outputs can verify the delivered levels and timing.
+   output state. To prepare two outputs, upload both records with the outputs
+   off, then enable the desired channels on the AFG. Firmware 1.6.5 reports
+   `EMEM` for either selected bank. When the other output is on and reports
+   `EMEM`, the adapter asks you to turn it off before overwriting a bank.
 
 ## Transfer
 
@@ -50,3 +53,19 @@ and [Tektronix binary upload example](https://my.tek.com/en/tektalk/signal-gen/2
 
 After installation, run `python -m unittest discover -s adapters/tek-afg31252/tests`
 from the checkout. These tests use a simulated VISA session.
+
+### LAN bench verification
+
+An AFG31252 running firmware 1.6.5 received two 128-point records through the
+bridge over VXI-11. Both banks passed DAC-word readback. An MSO58B captured
+25,000 samples per trace with 1 MΩ inputs and the AFG set to High Z. The
+frequencies below use rising crossings of each trace's midpoint. Peak-to-peak voltage is the
+difference between the largest and smallest captured samples.
+
+| AFG output | Scope input | Requested waveform | Measured frequency | Measured Vpp |
+| --- | --- | --- | ---: | ---: |
+| CH1 | CH5 | 1 MHz sine, 1 Vpp | 0.99984 MHz | 1.008 V |
+| CH2 | CH6 | 2 MHz triangle, 1 Vpp | 2.00018 MHz | 1.008 V |
+
+Each output was enabled only for its own capture. Both outputs read back off
+afterward. Physical USB transfer remains unverified.

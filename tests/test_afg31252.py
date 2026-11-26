@@ -31,16 +31,16 @@ class FakeAFG:
         self.writes = []
         self.binary = b""
         self.replies = {
-            "*IDN?": "TEKTRONIX,AFG31252,TEST,1", "SYST:ERR?": '0,"No error"',
+            "*IDN?": "TEKTRONIX,AFG31252,TEST,1", "*OPC?": "1", "SYST:ERR?": '0,"No error"',
             "SEQC:STAT?": "0", f"SOUR{channel}:RMOD?": "CONT",
             f"SOUR{channel}:FREQ:CONC?": "0", f"SOUR{channel}:VOLT:CONC?": "0",
-            f"SOUR{3-channel}:FUNC?": "SIN", f"OUTP{channel}:IMP?": "50",
+            f"SOUR{3-channel}:FUNC?": "EMEM", f"OUTP{3-channel}?": "0", f"OUTP{channel}:IMP?": "50",
         }
 
     def write(self, command):
         self.writes.append(command)
         key, value = command.split(" ", 1)
-        self.replies[key + "?"] = {"OFF": "0", "ON": "1"}.get(value, value)
+        self.replies[key + "?"] = {"OFF": "0", "ON": "1", "EMEM1": "EMEM", "EMEM2": "EMEM"}.get(value, value)
 
     def write_raw(self, data):
         self.writes.append("block")
@@ -82,7 +82,7 @@ class UploadTests(unittest.TestCase):
 
     def test_refuses_wrong_target_coupled_or_shared_memory_before_writing(self):
         for key, value in [("*IDN?", "TEKTRONIX,MSO58B,X,1"), ("SEQC:STAT?", "1"),
-                           ("SOUR1:FREQ:CONC?", "1"), ("SOUR2:FUNC?", "EMEM")]:
+                           ("SOUR1:FREQ:CONC?", "1"), ("SOUR2:FUNC?", "EMEM1"), ("OUTP2?", "1")]:
             afg = FakeAFG(1)
             afg.replies[key] = value
             with self.assertRaises(AdapterError):
@@ -128,7 +128,7 @@ class UploadTests(unittest.TestCase):
         with patch("afg31252.pyvisa.ResourceManager") as manager:
             for changes in [{"options": {"channel": True}}, {"options": {"channel": 3}},
                             {"options": {"enable_output": 1}}, {"options": {"persist": True}},
-                            {"resource": "TCPIP0::scope::INSTR"}]:
+                            {"resource": "TCPIP0::scope::5025::SOCKET"}]:
                 with self.assertRaises(AdapterError):
                     send_waveform({"resource": "USB0::0x0699::0x035E::TEST::INSTR",
                                    "waveform": document(), **changes})
@@ -150,7 +150,7 @@ class UploadTests(unittest.TestCase):
                 request = Request(
                     f"http://127.0.0.1:{server.server_port}/api/v1/waveforms/send",
                     data=json.dumps({"adapter": "tek-afg31252", "waveform": document(),
-                                     "resource": "USB0::0x0699::0x035E::TEST::INSTR",
+                                     "resource": "TCPIP0::test-afg::inst0::INSTR",
                                      "options": {"channel": 2}}).encode(),
                     headers={"Content-Type": "application/json", "X-ArbDraw-Token": token},
                 )
@@ -158,6 +158,7 @@ class UploadTests(unittest.TestCase):
                     self.assertEqual(response.status, 200)
                     self.assertEqual(json.load(response)["channel"], 2)
                 self.assertTrue(afg.binary.startswith(b"TRAC:DATA EMEM2,"))
+                self.assertEqual(afg.query_delay, 0.1)
             finally:
                 server.shutdown()
                 thread.join()
