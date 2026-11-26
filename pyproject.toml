@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tek-afg31252-arbdraw-adapter"
+version = "0.1.0"
+description = "USB waveform transfer from ArbDraw to the Tektronix AFG31252"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = ["PyVISA>=1.13"]
+
+[project.entry-points."arbdraw.instrument_adapters"]
+tek-afg31252 = "afg31252:send_waveform"
+
+[tool.setuptools]
+py-modules = ["afg31252"]
