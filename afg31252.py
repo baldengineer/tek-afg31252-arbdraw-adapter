@@ -1,4 +1,4 @@
-"""Send one complete ArbDraw record to an AFG31252 Basic-mode edit memory."""
+"""Send a complete ArbDraw record to the AFG31252 in Basic or Advanced mode."""
 
 from contextlib import closing
 from dataclasses import dataclass
@@ -21,6 +21,19 @@ def number(value, name):
     if type(value) not in (int, float) or not math.isfinite(value):
         raise AdapterError(f"{name} must be a finite number.")
     return value
+
+
+def encoding_range(low, high, impedance):
+    if math.isnan(impedance) or impedance < 1:
+        raise AdapterError("Unexpected AFG load impedance.")
+    gain = 1 if impedance > 10000 else impedance / (50 + impedance)
+    peak = 5 * gain
+    if low < -peak or high > peak:
+        raise AdapterError(f"Requested levels exceed ±{peak:g} V at the configured load.")
+    # A flat or sub-minimum-span record needs a finite analog output range.
+    span = max(high - low, 0.002 * gain)
+    base = max(-peak, min((low + high - span) / 2, peak - span))
+    return base, span
 
 
 @dataclass(frozen=True)
@@ -57,18 +70,7 @@ class Record:
         return cls(values, low, high, frequency)
 
     def encode(self, impedance):
-        # Use the AFG's configured termination. AFG high-Z is returned as infinity
-        # or a very large numeric sentinel. The physical source impedance is 50 Ω.
-        if math.isnan(impedance) or impedance < 1:
-            raise AdapterError("Unexpected AFG load impedance.")
-        scale = 1 if impedance > 10000 else impedance / (50 + impedance)
-        peak = 5 * scale
-        if self.low < -peak or self.high > peak:
-            raise AdapterError(f"Requested levels exceed ±{peak:g} V at the configured load.")
-        # A flat record (or one below the minimum Vpp) still has a valid DAC
-        # representation. Enlarge the encoding interval, preserving sample volts.
-        span = max(self.high - self.low, 0.002 * scale)
-        base = max(-peak, min((self.low + self.high - span) / 2, peak - span))
+        base, span = encoding_range(self.low, self.high, impedance)
         codes = [round(DAC_MAX * (v - base) / span) for v in self.values]
         return codes, span, base + span / 2
 
@@ -83,10 +85,15 @@ def names_bank(shape, channel):
     return shape in {f"EMEM{channel}", f"EMEMORY{channel}"}
 
 
-def transfer(device, record, channel, enable):
+def identify(device):
     identity = device.query("*IDN?").strip()
     if [s.strip().upper() for s in identity.split(",")[:2]] != ["TEKTRONIX", "AFG31252"]:
         raise AdapterError(f"Expected TEKTRONIX,AFG31252. Received {identity!r}.")
+    return identity
+
+
+def transfer(device, record, channel, enable):
+    identity = identify(device)
     src, out, memory = f"SOUR{channel}", f"OUTP{channel}", f"EMEM{channel}"
     if device.query("SEQC:STAT?").strip() != "0" or device.query(f"{src}:RMOD?").strip() != "CONT":
         raise AdapterError("Select Basic mode and Continuous on the destination channel.")
@@ -167,12 +174,17 @@ def send_waveform(request):
     ):
         raise AdapterError("Select the AFG31252 USB or VXI-11 LAN INSTR resource.")
     options = request.get("options", {})
-    if not isinstance(options, dict) or options.keys() - {"channel", "enable_output"}:
-        raise AdapterError("Expected channel and enable_output adapter options.")
+    if not isinstance(options, dict) or options.keys() - {"channel", "enable_output", "target_points"}:
+        raise AdapterError("Unknown AFG31252 transfer option.")
     channel, enable = options.get("channel", 1), options.get("enable_output", False)
     if type(channel) is not int or channel not in (1, 2) or type(enable) is not bool:
         raise AdapterError("Expected channel 1 or 2 and a boolean enable_output.")
-    record = Record.parse(request.get("waveform"))
+    doc = request.get("waveform")
+    advanced = (isinstance(doc, dict) and isinstance(doc.get("AWG"), dict)
+                and doc["AWG"].get("profileId") == "tek-afg31252-advanced")
+    if not advanced and "target_points" in options:
+        raise AdapterError("Select the Advanced profile to expand an editor record.")
+    record = None if advanced else Record.parse(doc)
     try:
         with closing(pyvisa.ResourceManager()) as manager, manager.open_resource(resource) as device:
             device.timeout = 30000
@@ -185,6 +197,13 @@ def send_waveform(request):
                 if name not in {"read_termination", "write_termination", "query_delay", "send_end"}:
                     raise AdapterError(f"Unknown VISA session option {name}.")
                 setattr(device, name, value)
+            if advanced:
+                from afg31252_advanced import transfer_advanced
+                device.timeout = 120000
+                return transfer_advanced(device, request, channel, enable, identify(device))
             return transfer(device, record, channel, enable)
     except pyvisa.errors.VisaIOError as error:
         raise AdapterError(f"VISA communication with the AFG31252 failed: {error}") from error
+
+
+send_waveform.packed_sample_formats = ("s16le",)

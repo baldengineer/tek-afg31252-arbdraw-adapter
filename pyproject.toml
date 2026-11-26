@@ -15,4 +15,4 @@ dependencies = ["PyVISA>=1.13"]
 tek-afg31252 = "afg31252:send_waveform"
 
 [tool.setuptools]
-py-modules = ["afg31252"]
+py-modules = ["afg31252", "afg31252_advanced"]
