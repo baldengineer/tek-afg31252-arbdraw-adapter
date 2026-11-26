@@ -1,13 +1,14 @@
 # Tektronix AFG31252 adapter for ArbDraw
 
-This package registers `tek-afg31252` with the ArbDraw Python bridge. Install
-it in the same Python environment as the bridge. From the ArbDraw checkout on
-Windows, run the following commands and open the local URL printed by the bridge.
+This package registers `tek-afg31252` with the [ArbDraw Python bridge](https://github.com/baldengineer/arbdraw).
+Install it in the same Python environment as the bridge. From an ArbDraw
+checkout containing the AFG31252 profiles and packed upload support, run the
+following commands on Windows and open the local URL printed by the bridge.
 Restart an existing bridge after installation so it discovers the entry point.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e .
-.\.venv\Scripts\python.exe -m pip install -e .\adapters\tek-afg31252
+.\.venv\Scripts\python.exe -m pip install "git+https://github.com/baldengineer/tek-afg31252-arbdraw-adapter.git"
 .\.venv\Scripts\python.exe -m python_bridge --serve-app .
 ```
 
@@ -92,8 +93,10 @@ and [Tektronix binary upload example](https://my.tek.com/en/tektalk/signal-gen/2
 
 ## Tests
 
-After installation, run `python -m unittest discover -s adapters/tek-afg31252/tests`
-from the checkout. These tests use a simulated VISA session.
+From this adapter checkout, run `python -m pip install -e .` and
+`python -m unittest discover -s tests`. Tests use simulated VISA sessions.
+Installing the ArbDraw bridge in the same environment also enables the HTTP
+entry-point integration test.
 
 ### LAN bench verification
 
