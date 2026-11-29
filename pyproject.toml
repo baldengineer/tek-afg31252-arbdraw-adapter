@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tek-afg31252-arbdraw-adapter"
-version = "0.1.0"
+version = "0.1.1"
 description = "VISA waveform transfer from ArbDraw to the Tektronix AFG31252 over LAN or USB"
 readme = "README.md"
 requires-python = ">=3.10"
