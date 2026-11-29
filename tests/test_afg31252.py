@@ -89,6 +89,25 @@ class UploadTests(unittest.TestCase):
                 self.send(afg)
             self.assertEqual(afg.writes, [])
 
+    def test_power_on_event_is_accepted_only_at_startup(self):
+        power_on, no_error = '-500,"Power on"', '0,"No error"'
+        for entries, failure in [
+            ([power_on, no_error], None),
+            ([power_on, '-113,"Undefined header"'], "Undefined header"),
+            ([no_error, power_on], "Power on"),
+        ]:
+            with self.subTest(entries=entries):
+                afg = FakeAFG(1)
+                query = afg.query
+                queue = iter(entries)
+                afg.query = lambda cmd: next(queue, no_error) if cmd == "SYST:ERR?" else query(cmd)
+                if failure:
+                    with self.assertRaisesRegex(AdapterError, failure):
+                        self.send(afg)
+                    self.assertEqual(afg.writes, [])
+                else:
+                    self.assertEqual(self.send(afg)["status"], "sent")
+
     def test_verification_failure_leaves_output_off(self):
         afg = FakeAFG(2)
         afg.query_binary_values = lambda *args, **kwargs: [0, 8191]

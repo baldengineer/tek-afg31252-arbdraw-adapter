@@ -75,8 +75,12 @@ class Record:
         return codes, span, base + span / 2
 
 
-def check_errors(device):
+def check_errors(device, *, startup=False):
     response = device.query("SYST:ERR?").strip()
+    if startup and response.partition(",")[0].strip() == "-500":
+        # A reboot queues a power-on event. Check the next entry so a real
+        # instrument error behind it still stops the transfer before any write.
+        response = device.query("SYST:ERR?").strip()
     if response.split(",", 1)[0].strip() not in {"0", "+0"}:
         raise AdapterError(f"AFG31252 error queue returned {response}.")
 
@@ -92,8 +96,7 @@ def identify(device):
     return identity
 
 
-def transfer(device, record, channel, enable):
-    identity = identify(device)
+def transfer(device, record, channel, enable, identity):
     src, out, memory = f"SOUR{channel}", f"OUTP{channel}", f"EMEM{channel}"
     if device.query("SEQC:STAT?").strip() != "0" or device.query(f"{src}:RMOD?").strip() != "CONT":
         raise AdapterError("Select Basic mode and Continuous on the destination channel.")
@@ -197,11 +200,13 @@ def send_waveform(request):
                 if name not in {"read_termination", "write_termination", "query_delay", "send_end"}:
                     raise AdapterError(f"Unknown VISA session option {name}.")
                 setattr(device, name, value)
+            identity = identify(device)
+            check_errors(device, startup=True)
             if advanced:
                 from afg31252_advanced import transfer_advanced
                 device.timeout = 120000
-                return transfer_advanced(device, request, channel, enable, identify(device))
-            return transfer(device, record, channel, enable)
+                return transfer_advanced(device, request, channel, enable, identity)
+            return transfer(device, record, channel, enable, identity)
     except pyvisa.errors.VisaIOError as error:
         raise AdapterError(f"VISA communication with the AFG31252 failed: {error}") from error
 

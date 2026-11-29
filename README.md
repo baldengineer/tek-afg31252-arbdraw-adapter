@@ -22,6 +22,11 @@ Restart an existing bridge after installation so it discovers the entry point.
    (or `TCPIP0::<hostname>::inst0::INSTR`) or select the USB resource, click **Identify**,
    and choose hardware channel 1 or 2. Send replaces the corresponding volatile
    edit memory. Select **Enable output** only when you want the output active.
+
+   After identification, both upload modes check the AFG error queue. They
+   accept the initial `-500,"Power on"` event after a reboot and check the next
+   entry before continuing. Other errors and power events during upload stop
+   the transfer.
 4. The result gives the verified memory, point count, repetition frequency and
    output state. To prepare two outputs, upload both records with the outputs
    off, then enable the desired channels on the AFG. Firmware 1.6.5 reports
