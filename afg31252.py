@@ -117,8 +117,8 @@ def transfer(device, record, channel, enable, identity, is_lan):
                            f"Turn CH{other} off before replacing {memory}.")
     impedance = float(device.query(f"{out}:IMP?"))
     codes, amplitude, offset = record.encode(impedance)
-    acknowledged_only = (is_lan and len(codes) > LAN_READBACK_POINTS_1_6_5 and
-                         re.search(r"\bFV:1\.6\.5(?:$|[\s,])", identity, re.I) is not None)
+    lan_1_6_5 = is_lan and re.search(r"\bFV:1\.6\.5(?:$|[\s,])", identity, re.I) is not None
+    acknowledged_only = lan_1_6_5 and len(codes) > LAN_READBACK_POINTS_1_6_5
     check_errors(device)
 
     try:
@@ -133,8 +133,10 @@ def transfer(device, record, channel, enable, identity, is_lan):
             raise AdapterError(f"The AFG did not complete the upload to {memory}.")
         check_errors(device)
         if not acknowledged_only:
+            # Keep individual VXI-11 reads small even when the complete reply fits.
+            read_options = {"chunk_size": 4096, "delay": max(device.query_delay, 0.6)} if lan_1_6_5 else {}
             readback = device.query_binary_values(f"TRAC:DATA? {memory}", datatype="H",
-                                                  is_big_endian=True, expect_termination=False)
+                                                  is_big_endian=True, expect_termination=False, **read_options)
             if readback != codes:
                 raise AdapterError(f"{memory} readback differs from the uploaded DAC words.")
         device.write(f"{src}:FUNC {memory}")

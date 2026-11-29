@@ -132,6 +132,13 @@ class UploadTests(unittest.TestCase):
                 with patch("afg31252.time.sleep"):
                     result = self.send(afg, doc=document([0] * count), resource=resource)
                 self.assertEqual(afg.query_binary_values.called, verified)
+                if verified:
+                    read_options = afg.query_binary_values.call_args.kwargs
+                    if resource == lan and version == "1.6.5":
+                        self.assertEqual(read_options["chunk_size"], 4096)
+                        self.assertGreaterEqual(read_options["delay"], 0.6)
+                    else:
+                        self.assertNotIn("chunk_size", read_options)
                 self.assertEqual(result["sample_readback_verified"], verified)
                 self.assertEqual("Individual samples were not read back" in result["message"], not verified)
                 self.assertEqual(len(afg.binary.split(b",", 1)[1]), 2 + len(str(2 * count)) + 2 * count + 1)
