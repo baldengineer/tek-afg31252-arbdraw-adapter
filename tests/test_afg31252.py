@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 
 from pyvisa.resources import MessageBasedResource
 
-from afg31252 import AdapterError, MAX_POINTS, Record, send_waveform
+from afg31252 import AdapterError, LAN_READBACK_POINTS_1_6_5, MAX_POINTS, Record, send_waveform
 
 
 def document(values=None):
@@ -57,13 +57,12 @@ class FakeAFG:
 
 
 class UploadTests(unittest.TestCase):
-    def send(self, afg, **options):
+    def send(self, afg, *, resource="USB0::0x0699::0x035E::TEST::INSTR", doc=None, **options):
         manager = MagicMock()
         manager.open_resource.return_value.__enter__.return_value = afg
         with patch("afg31252.pyvisa.ResourceManager", return_value=manager):
             try:
-                return send_waveform({"resource": "USB0::0x0699::0x035E::TEST::INSTR",
-                                      "waveform": document(), "options": options})
+                return send_waveform({"resource": resource, "waveform": doc or document(), "options": options})
             finally:
                 manager.close.assert_called_once()
                 manager.open_resource.return_value.__exit__.assert_called_once()
@@ -115,6 +114,36 @@ class UploadTests(unittest.TestCase):
             self.send(afg, channel=2, enable_output=True)
         self.assertEqual(afg.writes[-1], "OUTP2 OFF")
         self.assertNotIn("OUTP2 ON", afg.writes)
+
+    def test_large_record_acknowledgement_is_limited_to_affected_lan_firmware(self):
+        lan = "TCPIP0::afg::inst0::INSTR"
+        usb = "USB0::0x0699::0x035E::TEST::INSTR"
+        for resource, version, count, verified in [
+            (lan, "1.6.5", LAN_READBACK_POINTS_1_6_5, True),
+            (lan, "1.6.5", LAN_READBACK_POINTS_1_6_5 + 1, False),
+            (lan, "1.6.5", MAX_POINTS, False),
+            (lan, "1.6.50", MAX_POINTS, True),
+            (usb, "1.6.5", MAX_POINTS, True),
+        ]:
+            with self.subTest(resource=resource, version=version, count=count):
+                afg = FakeAFG(1)
+                afg.replies["*IDN?"] += f" FV:{version}"
+                afg.query_binary_values = MagicMock(return_value=[8191] * count)
+                with patch("afg31252.time.sleep"):
+                    result = self.send(afg, doc=document([0] * count), resource=resource)
+                self.assertEqual(afg.query_binary_values.called, verified)
+                self.assertEqual(result["sample_readback_verified"], verified)
+                self.assertEqual("Individual samples were not read back" in result["message"], not verified)
+                self.assertEqual(len(afg.binary.split(b",", 1)[1]), 2 + len(str(2 * count)) + 2 * count + 1)
+
+    def test_large_upload_requires_completion_before_selecting_memory(self):
+        afg = FakeAFG(1)
+        afg.replies["*IDN?"] += " FV:1.6.5"
+        afg.replies["*OPC?"] = "0"
+        with patch("afg31252.time.sleep"), self.assertRaisesRegex(AdapterError, "did not complete"):
+            self.send(afg, resource="TCPIP0::afg::INSTR", doc=document([0] * MAX_POINTS), enable_output=True)
+        self.assertNotIn("SOUR1:FUNC EMEM1", afg.writes)
+        self.assertEqual(afg.writes[-1], "OUTP1 OFF")
 
     def test_point_limits_and_tier_transition(self):
         for count in (2, 16384, 16385, MAX_POINTS):

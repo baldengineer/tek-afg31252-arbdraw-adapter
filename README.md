@@ -79,8 +79,13 @@ The adapter takes the bridge's selected-channel version 1 document. It uses
 `waveform.values` in volts and `AWG.frequencyHz` in whole records per second.
 It maps the voltage interval to unsigned DAC codes 0–16382 and writes one
 big-endian 16-bit IEEE 488.2 definite-length block using
-`TRAC:DATA EMEM1,` or `TRAC:DATA EMEM2,`. Binary readback verifies every
-word. The adapter sets amplitude, offset, normal polarity and repetition rate
+`TRAC:DATA EMEM1,` or `TRAC:DATA EMEM2,`. Binary readback normally verifies
+every word. On firmware 1.6.5, VXI-11 full-memory reads can time out after
+the AFG accepts a large record. For LAN uploads above 16,000 points on that
+firmware, the adapter checks operation completion and the error queue, then
+verifies the selected memory and channel settings. The result states that the
+AFG acknowledged the upload and individual samples were not read back.
+The adapter sets amplitude, offset, normal polarity and repetition rate
 on the destination and checks the settings before enabling output. Channel
 frequency and voltage coupling must be off. Each output should have its own
 edit memory. Front-panel files and user waveform slots are unnecessary.
@@ -117,7 +122,16 @@ difference between the largest and smallest captured samples.
 | CH2 | CH6 | 2 MHz triangle, 1 Vpp | 2.00018 MHz | 1.008 V |
 
 Each output was enabled only for its own capture. Both outputs read back off
-afterward. Physical USB transfer remains unverified.
+afterward.
+
+A 131,072-point Basic record also played over LAN on firmware 1.6.5. With
+CH1 set for 0.5 Vpp into 50 Ω and MSO58B CH5 terminated in 1 MΩ, a four-level
+record repeated at 1.000 kHz. CH5 measured −0.510, −0.260, +0.125 and +0.499 V.
+Both outputs read back off after the capture.
+
+On the Windows bench, the AFG enumerated as a USBTMC device, but NI-VISA
+timed out writing `*IDN?` even when USB was connected before power-up.
+Successful USB waveform transfer remains unverified.
 
 In Advanced mode, the same AFG (`AFG3DEMO`) played the following independent
 sample files at 2 GSa/s. The MSO captured 1,250,000 samples on CH5 for each

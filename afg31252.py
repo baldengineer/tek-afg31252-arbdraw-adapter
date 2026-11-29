@@ -4,6 +4,7 @@ from contextlib import closing
 from dataclasses import dataclass
 import math
 import re
+import time
 
 import pyvisa
 
@@ -11,6 +12,8 @@ import pyvisa
 ADAPTER = "tek-afg31252"
 DAC_MAX = 16382
 MAX_POINTS = 131072
+# Largest record qualified for full VXI-11 readback on firmware 1.6.5.
+LAN_READBACK_POINTS_1_6_5 = 16000
 
 
 class AdapterError(ValueError):
@@ -96,7 +99,7 @@ def identify(device):
     return identity
 
 
-def transfer(device, record, channel, enable, identity):
+def transfer(device, record, channel, enable, identity, is_lan):
     src, out, memory = f"SOUR{channel}", f"OUTP{channel}", f"EMEM{channel}"
     if device.query("SEQC:STAT?").strip() != "0" or device.query(f"{src}:RMOD?").strip() != "CONT":
         raise AdapterError("Select Basic mode and Continuous on the destination channel.")
@@ -114,6 +117,8 @@ def transfer(device, record, channel, enable, identity):
                            f"Turn CH{other} off before replacing {memory}.")
     impedance = float(device.query(f"{out}:IMP?"))
     codes, amplitude, offset = record.encode(impedance)
+    acknowledged_only = (is_lan and len(codes) > LAN_READBACK_POINTS_1_6_5 and
+                         re.search(r"\bFV:1\.6\.5(?:$|[\s,])", identity, re.I) is not None)
     check_errors(device)
 
     try:
@@ -121,13 +126,17 @@ def transfer(device, record, channel, enable, identity):
         if device.query(f"{out}?").strip() != "0":
             raise AdapterError("Could not verify that the destination output is off.")
         device.write_binary_values(f"TRAC:DATA {memory},", codes, datatype="H", is_big_endian=True)
+        if acknowledged_only:
+            # Firmware 1.6.5 can reject VXI-11 queries while loading a large bank.
+            time.sleep(1)
         if device.query("*OPC?").strip() != "1":
             raise AdapterError(f"The AFG did not complete the upload to {memory}.")
         check_errors(device)
-        readback = device.query_binary_values(f"TRAC:DATA? {memory}", datatype="H",
-                                              is_big_endian=True, expect_termination=False)
-        if readback != codes:
-            raise AdapterError(f"{memory} readback differs from the uploaded DAC words.")
+        if not acknowledged_only:
+            readback = device.query_binary_values(f"TRAC:DATA? {memory}", datatype="H",
+                                                  is_big_endian=True, expect_termination=False)
+            if readback != codes:
+                raise AdapterError(f"{memory} readback differs from the uploaded DAC words.")
         device.write(f"{src}:FUNC {memory}")
         device.write(f"{src}:FREQ {record.frequency:.15g}")
         device.write(f"{out}:POL NORM")
@@ -160,10 +169,14 @@ def transfer(device, record, channel, enable, identity):
                 "Check the output state on the instrument."
             ) from error
         raise
+    confirmation = (f"AFG acknowledged {len(codes)} points in {memory}. Individual samples were not "
+                    "read back. Verified settings" if acknowledged_only else
+                    f"Verified {len(codes)} points in {memory}")
     return {
         "status": "sent", "adapter": ADAPTER, "identity": identity, "channel": channel,
         "points": len(codes), "frequency_hz": record.frequency, "output_enabled": enable,
-        "message": f"Verified {len(codes)} points in {memory} on CH{channel} at "
+        "sample_readback_verified": not acknowledged_only,
+        "message": f"{confirmation} on CH{channel} at "
                    f"{record.frequency:g} Hz. Output is {'on' if enable else 'off'}.",
     }
 
@@ -192,7 +205,8 @@ def send_waveform(request):
         with closing(pyvisa.ResourceManager()) as manager, manager.open_resource(resource) as device:
             device.timeout = 30000
             device.write_termination = "\n"
-            if resource.upper().startswith("TCPIP"):
+            is_lan = resource.upper().startswith("TCPIP")
+            if is_lan:
                 # Firmware 1.6.5 can respond to an immediate VXI-11 read with
                 # VI_ERROR_INV_PROT while an edit-memory update is in progress.
                 device.query_delay = 0.1
@@ -206,7 +220,7 @@ def send_waveform(request):
                 from afg31252_advanced import transfer_advanced
                 device.timeout = 120000
                 return transfer_advanced(device, request, channel, enable, identity)
-            return transfer(device, record, channel, enable, identity)
+            return transfer(device, record, channel, enable, identity, is_lan)
     except pyvisa.errors.VisaIOError as error:
         raise AdapterError(f"VISA communication with the AFG31252 failed: {error}") from error
 
